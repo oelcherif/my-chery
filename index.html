@@ -60,21 +60,31 @@ const FACES=[
 const still=matchMedia('(prefers-reduced-motion:reduce)').matches,mem={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 let F=0,tn,note='';const say=(s,ms)=>{$('state').textContent=s;$('state').classList.toggle('on',!!s);clearTimeout(tn);if(ms)tn=setTimeout(()=>say(note),ms)};
 function face(i){F=(i+FACES.length)%FACES.length;B.dataset.f=FACES[F].name;$('dial').innerHTML=FACES[F].svg();mem.set('face',FACES[F].name)}
-let target=null,shown=0,last=0,lastFix=0,prev=null,trip={top:0,km:0,s:0};try{Object.assign(trip,JSON.parse(mem.get('trip')||'{}'))}catch{}
+let target=null,shown=0,last=0,lastFix=0,trip={top:0,km:0,s:0};try{Object.assign(trip,JSON.parse(mem.get('trip')||'{}'))}catch{}
 const show=()=>{$('top').innerHTML=Math.round(trip.top)+'<small>km/h</small>';$('avg').innerHTML=(trip.s?Math.round(trip.km/trip.s*3600):0)+'<small>km/h</small>';$('trip').innerHTML=(trip.km<100?trip.km.toFixed(1):Math.round(trip.km))+'<small>km</small>'};
-function fix(v,t){v=v<3?0:v;const dt=(t-last)/1000;if(last&&dt>0&&dt<10){trip.km+=((target??v)+v)/2*dt/3600;if(v)trip.s+=dt}last=t;target=v;trip.top=Math.max(trip.top,v);show()}
-const lost=()=>{target=null;last=0;prev=null};
+function fix(v,t){const dt=(t-last)/1000;if(last&&dt>0&&dt<10){trip.km+=((target??v)+v)/2*dt/3600;if(v)trip.s+=dt}last=t;target=v;trip.top=Math.max(trip.top,v);show()}
+const lost=()=>{target=null;last=0;fresh()};
 const far=(a,b)=>{const k=Math.PI/180,x=(b.lon-a.lon)*k*Math.cos((a.lat+b.lat)/2*k),y=(b.lat-a.lat)*k;return Math.hypot(x,y)*6371000};
-// One reading from the phone. A rough place never makes up a speed.
-function got(p){const c=p.coords,t=p.timestamp;if(Date.now()-t>6000||c.accuracy>50)return;
- let v=null;if(c.speed!==null&&c.speed>=0)v=c.speed*3.6;else if(c.accuracy<=20){const q={lat:c.latitude,lon:c.longitude,t};if(prev&&t-prev.t>=1500){const d=far(prev,q);v=d<c.accuracy?0:d/(t-prev.t)*3600;prev=q}else if(!prev)prev=q}
- if(v===null||v>300)return;lastFix=Date.now();note='';if($('state').textContent.startsWith('Searching'))say('');fix(v,t)}
+// Decides the speed from one reading. GPS drifts while the car stands still, so a small speed
+// counts only once the car has really changed place. Returns null for a reading to ignore.
+let S;const fresh=()=>{S={go:false,a:null,fast:0,slow:0,h:[],v:null,odd:false}};fresh();
+function judge(q){if(q.acc>35)return null;
+ const h=S.h,was=h[h.length-1];h.push(q);while(q.t-h[0].t>8000)h.shift();S.a??=q;
+ let v=q.sp;if(v===null){const o=h.find(p=>q.t-p.t<=5000),s=(q.t-o.t)/1000;if(s<3)return S.go?null:0;const d=far(o,q);v=d>q.acc+o.acc?d/s*3.6:0}
+ if(v>300)return null;
+ if(was&&S.v!==null&&!S.odd&&Math.abs(v-S.v)>30*Math.max((q.t-was.t)/1000,1)){S.odd=true;return null}S.odd=false;S.v=v;
+ if(!S.go){S.fast=v>=12&&q.acc<=20?S.fast+1:0;if(S.fast>=2||v>=3&&far(S.a,q)>Math.max(12,1.5*q.acc)){S.go=true;S.slow=0}else{if(q.t-S.a.t>15000)S.a=q;return 0}}
+ else{S.slow=v<3?S.slow+1:0;if(S.slow>=2||v<12&&q.t-h[0].t>=5000&&far(h[0],q)<6){S.go=false;S.a=q;S.fast=0;return 0}}
+ return v<3?0:v}
+function got(p){const c=p.coords,t=p.timestamp;if(Date.now()-t>6000)return;
+ const v=judge({t,lat:c.latitude,lon:c.longitude,acc:c.accuracy,sp:c.speed!==null&&c.speed>=0?c.speed*3.6:null});
+ if(v===null)return;lastFix=Date.now();note='';if($('state').textContent.startsWith('Searching'))say('');fix(v,t)}
 let id=null,lock=null;
 function listen(){if(id!==null)navigator.geolocation.clearWatch(id);id=navigator.geolocation.watchPosition(got,e=>{if(e.code===1){lost();$('msg').textContent='Location is off for this app. On the iPhone open Settings, Privacy & Security, Location Services, Safari Websites, choose While Using and turn on Precise Location. Then come back and tap Start.';$('go').hidden=false}},{enableHighAccuracy:true,maximumAge:0,timeout:20000})}
 async function awake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
 $('start').onclick=()=>{if(!navigator.geolocation){$('msg').textContent='This browser cannot read the location.';return}$('go').hidden=true;note='Searching for GPS';say(note);listen();awake()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){lost();mem.set('trip',JSON.stringify(trip))}else if($('go').hidden){note='Searching for GPS';say(note);listen();awake()}});
-setInterval(()=>{if(!$('go').hidden)return;mem.set('trip',JSON.stringify(trip));if(Date.now()-lastFix>6000){if(target!==null)lost();note='Searching for GPS';if(!$('state').classList.contains('on'))say(note)}},2000);
+setInterval(()=>{if(!$('go').hidden)return;mem.set('trip',JSON.stringify(trip));if(Date.now()-lastFix>(target===0?15000:6000)){if(target!==null)lost();note='Searching for GPS';if(!$('state').classList.contains('on'))say(note)}},2000);
 let pf=0;function frame(n){const dt=Math.min((n-pf)/1000,.1);pf=n;const t=target??0;shown+=(t-shown)*(still?1:1-Math.exp(-dt*7));if(Math.abs(t-shown)<.3)shown=t;const f=FACES[F],e=$('num'),s=target===null?'--':String(Math.round(shown));if(e.textContent!==s){e.textContent=s;const z=s.length>2?f.three:f.two;e.setAttribute('font-size',z);e.setAttribute('letter-spacing',(-z*.045).toFixed(1))}f.set(shown,dt);requestAnimationFrame(frame)}
 let picked=false;const night=on=>{B.classList.toggle('night',on);$('night').textContent=on?'Light':'Dark'};
 function clock(){const d=new Date(),h=d.getHours();if(!picked){const k=h<6||h>=18;if(k!==B.classList.contains('night')||!$('night').textContent)night(k)}$('clock').innerHTML=`${h%12||12}:${String(d.getMinutes()).padStart(2,'0')}<small>${h<12?'AM':'PM'}</small>`;$('date').textContent=d.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})}
