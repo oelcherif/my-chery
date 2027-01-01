@@ -32,7 +32,7 @@ body[data-f=Aurora] :is(#date,small,dt),body[data-f=Glass] :is(#date,small,dt){c
 <div id="low"><dl><div><dt>Top</dt><dd id="top"></dd></div><div><dt>Average</dt><dd id="avg"></dd></div><div><dt>Trip</dt><dd id="trip"></dd></div></dl>
 <div id="bar"><button id="style">Style</button><button id="night"></button><button id="reset">Reset</button></div></div>
 </main><div id="state" role="status"></div>
-<div id="go"><img src="icon-180.png" alt=""><h1>My Chery</h1><p id="msg">Uses your iPhone's GPS for the real speed. Nothing leaves the phone.</p><button id="start">Start</button></div>
+<div id="go" hidden><h1>Location is off</h1><p id="msg"></p><button id="start">Try again</button></div>
 <script>{
 const $=i=>document.getElementById(i),B=document.body,MAX=200,A0=-130,SW=260,ang=v=>A0+Math.min(v,MAX)/MAX*SW;
 const pt=(r,a)=>{a=a*Math.PI/180;return[(200+r*Math.sin(a)).toFixed(1),(200-r*Math.cos(a)).toFixed(1)]};
@@ -80,9 +80,11 @@ function got(p){const c=p.coords,t=p.timestamp;if(Date.now()-t>6000)return;
  const v=judge({t,lat:c.latitude,lon:c.longitude,acc:c.accuracy,sp:c.speed!==null&&c.speed>=0?c.speed*3.6:null});
  if(v===null)return;lastFix=Date.now();note='';if($('state').textContent.startsWith('Searching'))say('');fix(v,t)}
 let id=null,lock=null;
-function listen(){if(id!==null)navigator.geolocation.clearWatch(id);id=navigator.geolocation.watchPosition(got,e=>{if(e.code===1){lost();$('msg').textContent='Location is off for this app. On the iPhone open Settings, Privacy & Security, Location Services, Safari Websites, choose While Using and turn on Precise Location. Then come back and tap Start.';$('go').hidden=false}},{enableHighAccuracy:true,maximumAge:0,timeout:20000})}
+function listen(){if(id!==null)navigator.geolocation.clearWatch(id);id=navigator.geolocation.watchPosition(got,e=>{if(e.code===1){lost();$('msg').textContent='On the iPhone open Settings, Privacy & Security, Location Services, Safari Websites, choose While Using and turn on Precise Location. Then come back and tap Try again.';$('go').hidden=false}},{enableHighAccuracy:true,maximumAge:0,timeout:20000})}
 async function awake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
-$('start').onclick=()=>{if(!navigator.geolocation){$('msg').textContent='This browser cannot read the location.';return}$('go').hidden=true;note='Searching for GPS';say(note);listen();awake()};
+// runs by itself when the app opens; the panel shows only when the location is not allowed
+const begin=()=>{if(!navigator.geolocation){$('msg').textContent='This browser cannot read the location.';$('go').hidden=false;return}$('go').hidden=true;note='Searching for GPS';say(note);listen();awake()};$('start').onclick=begin;
+document.addEventListener('pointerup',()=>{if(!lock||lock.released)awake()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){lost();mem.set('trip',JSON.stringify(trip))}else if($('go').hidden){note='Searching for GPS';say(note);listen();awake()}});
 setInterval(()=>{if(!$('go').hidden)return;mem.set('trip',JSON.stringify(trip));if(Date.now()-lastFix>(target===0?15000:6000)){if(target!==null)lost();note='Searching for GPS';if(!$('state').classList.contains('on'))say(note)}},2000);
 let pf=0;function frame(n){const dt=Math.min((n-pf)/1000,.1);pf=n;const t=target??0;shown+=(t-shown)*(still?1:1-Math.exp(-dt*7));if(Math.abs(t-shown)<.3)shown=t;const f=FACES[F],e=$('num'),s=target===null?'--':String(Math.round(shown));if(e.textContent!==s){e.textContent=s;const z=s.length>2?f.three:f.two;e.setAttribute('font-size',z);e.setAttribute('letter-spacing',(-z*.045).toFixed(1))}f.set(shown,dt);requestAnimationFrame(frame)}
@@ -92,6 +94,6 @@ $('night').onclick=()=>{picked=true;night(!B.classList.contains('night'))};
 $('reset').onclick=()=>{trip={top:0,km:0,s:0};mem.set('trip','{}');show();say('Trip reset',1500)};
 const next=d=>{face(F+d);say(FACES[F].name,1500)};$('style').onclick=()=>next(1);
 let x0=null;$('dial').addEventListener('pointerdown',e=>{x0=e.clientX});$('dial').addEventListener('pointerup',e=>{const d=e.clientX-x0;if(x0!==null&&Math.abs(d)>45)next(d<0?1:-1);x0=null});
-face(Math.max(FACES.findIndex(f=>f.name===mem.get('face')),0));show();clock();setInterval(clock,1000);requestAnimationFrame(frame);
+face(Math.max(FACES.findIndex(f=>f.name===mem.get('face')),0));show();clock();setInterval(clock,1000);requestAnimationFrame(frame);begin();
 if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
 }</script></body></html>
